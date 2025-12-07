@@ -1091,3 +1091,31 @@ body {
     border-radius: 3px;
     background: white;
 }
+
+.mute-user-btn.muted {
+  color: #e74c3c;
+}
+
+.mute-user-btn:hover {
+  color: #e74c3c;
+}
+
+.muted-user-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px;
+  background: #f8f9fa;
+  margin-bottom: 5px;
+  border-radius: 5px;
+}
+
+.muted-username {
+  font-weight: bold;
+}
+
+.no-muted-users {
+  text-align: center;
+  padding: 20px;
+  color: #666;
+}

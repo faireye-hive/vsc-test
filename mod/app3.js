@@ -711,7 +711,7 @@ function loadRankingByPosts() {
   const ranking = Object.entries(authorStats)
     .map(([author, stats]) => ({ author, ...stats }))
     .sort((a, b) => b.posts - a.posts)
-    .slice(0, 50);
+    .slice(0, 100);
 
   displayRanking(ranking, "posts", "rankingPostsContainer");
 }
@@ -744,7 +744,7 @@ function loadRankingByPayout() {
   const ranking = Object.entries(authorStats)
     .map(([author, stats]) => ({ author, ...stats }))
     .sort((a, b) => b.totalPayout - a.totalPayout)
-    .slice(0, 50);
+    .slice(0, 100);
 
   displayRanking(ranking, "payout", "rankingPayoutContainer");
 }

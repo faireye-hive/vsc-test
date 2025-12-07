@@ -73,6 +73,10 @@
             <button id="clearCacheBtn" class="btn-action btn-danger">
                 <i class="fas fa-trash"></i> Limpar Cache
             </button>
+<button id="mutedUsersBtn" class="btn-primary" title="Gerenciar usuários mutados">
+  <i class="fas fa-user-slash"></i> Usuários Mutados
+</button>
+
         </div>
     </div>
 
@@ -502,10 +506,28 @@
         </div>
     </div>
 
+    <div id="mutedUsersModal" class="modal hidden">
+  <div class="modal-content" style="max-width: 500px;">
+    <div class="modal-header">
+      <h3><i class="fas fa-user-slash"></i> Usuários Mutados</h3>
+      <span class="close-modal">&times;</span>
+    </div>
+    <div class="modal-body">
+      <p>Usuários mutados não aparecerão na lista de posts recentes.</p>
+      <div id="mutedUsersList" class="muted-users-list">
+        <!-- Lista de usuários mutados será carregada aqui -->
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-primary" onclick="closeModal('mutedUsersModal')">Fechar</button>
+    </div>
+  </div>
+</div>
+
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
 
-    <script src="app3.js"></script>
+    <script src="app4.js"></script>
 </body>
 </html>
