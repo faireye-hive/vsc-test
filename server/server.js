@@ -26,12 +26,25 @@ const redisConfig = {
     const delay = Math.min(times * 50, 2000);
     return delay;
   },
+  tls: process.env.REDIS_TLS === 'true' ? { rejectUnauthorized: false } : undefined,
   maxRetriesPerRequest: 3,
   enableReadyCheck: true,
   connectTimeout: 10000
 };
 
-const redis = new Redis(redisConfig);
+// Configurações avançadas que você já tinha:
+const advancedOptions = {
+  retryStrategy: (times) => {
+    const delay = Math.min(times * 50, 2000);
+    return delay;
+  },
+  maxRetriesPerRequest: 3,
+  enableReadyCheck: true,
+  connectTimeout: 10000
+};
+
+//const redis = new Redis(redisConfig);
+const redis = new Redis(process.env.REDIS_URL,advancedOptions);
 
 // Log de conexão do Redis
 redis.on('connect', () => {
@@ -193,7 +206,7 @@ async function updateActiveCache() {
       
       // Busca posts das últimas 24 horas
       console.log('📥 Buscando histórico das últimas 24 horas...');
-      const recentPosts = await getLatestPosts(24, 5000);
+      const recentPosts = await getLatestPosts(24, 550);
       
       if (recentPosts.length > 0) {
         // Armazena no Redis
@@ -207,8 +220,10 @@ async function updateActiveCache() {
                 newestPost = post;
             }
         }
+        const createdDate = new Date(newestPost.created);
+        const date24hAgo = new Date(createdDate.getTime() - 24 * 60 * 60 * 1000);
         
-        const newDate = toISOUTC(newestPost.created);
+        const newDate = toISOUTC(date24hAgo);
         
         if (newDate) {
           await redis.set(LAST_POST_DATE_KEY, newDate);
@@ -223,7 +238,7 @@ async function updateActiveCache() {
       console.log(`🔍 Cache existente. Buscando posts novos desde ${lastPostDate}`);
       
       const formattedLastDate = toISOUTC(lastPostDate);
-      const newPosts = await getNewPostsSince(formattedLastDate, 5000);
+      const newPosts = await getNewPostsSince(formattedLastDate, 550);
       
       if (newPosts.length > 0) {
         let currentPosts = JSON.parse(cachedPostsJson);
