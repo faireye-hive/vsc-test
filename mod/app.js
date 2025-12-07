@@ -1,0 +1,1112 @@
+// Configuração
+const API_BASE_URL = 'http://localhost:4000';
+let currentUser = null;
+let allPosts = [];
+let filteredPosts = [];
+let currentPage = 1;
+let postsPerPage = 25;
+let flaggedPosts = JSON.parse(localStorage.getItem('flaggedPosts') || '{}');
+let moderationSettings = JSON.parse(localStorage.getItem('moderationSettings') || '{}');
+
+// Inicialização do Dashboard
+document.addEventListener('DOMContentLoaded', function() {
+    initLoginSystem();
+    initNavigation();
+    initEventListeners();
+    loadInitialData();
+    updateSystemStatus();
+    
+    // Atualizar status a cada 30 segundos
+    setInterval(updateSystemStatus, 30000);
+});
+
+// Sistema de Login
+function initLoginSystem() {
+    const loginModal = document.getElementById('loginModal');
+    const hiveKeychainLogin = document.getElementById('hiveKeychainLogin');
+    const manualLogin = document.getElementById('manualLogin');
+    const manualLoginForm = document.getElementById('manualLoginForm');
+    const submitManualLogin = document.getElementById('submitManualLogin');
+    const logoutBtn = document.getElementById('logoutBtn');
+    
+    // Verificar se já está logado
+    const savedUser = localStorage.getItem('currentUser');
+    if (savedUser) {
+        currentUser = JSON.parse(savedUser);
+        loginModal.classList.add('hidden');
+        updateUserInfo();
+    }
+    
+    // Login com Hive Keychain
+    hiveKeychainLogin.addEventListener('click', async () => {
+        if (window.hive_keychain) {
+            try {
+                const username = prompt('Digite seu nome de usuário Hive:');
+                if (!username) return;
+                
+                // Solicitar login com Keychain
+                window.hive_keychain.requestSignBuffer(
+                    username,
+                    'Login Hive Moderation Dashboard',
+                    'Posting',
+                    (response) => {
+                        if (response.success) {
+                            currentUser = {
+                                username: username,
+                                role: 'moderator',
+                                loginMethod: 'keychain'
+                            };
+                            localStorage.setItem('currentUser', JSON.stringify(currentUser));
+                            loginModal.classList.add('hidden');
+                            updateUserInfo();
+                            showNotification('Login realizado com sucesso!', 'success');
+                        } else {
+                            showNotification('Falha no login com Keychain', 'error');
+                        }
+                    }
+                );
+            } catch (error) {
+                showNotification('Erro ao conectar com Hive Keychain', 'error');
+            }
+        } else {
+            showNotification('Hive Keychain não está instalado!', 'warning');
+        }
+    });
+    
+    // Login manual
+    manualLogin.addEventListener('click', () => {
+        manualLoginForm.classList.toggle('hidden');
+    });
+    
+    submitManualLogin.addEventListener('click', () => {
+        const username = document.getElementById('username').value;
+        const password = document.getElementById('password').value;
+        
+        if (username && password) {
+            // Simulação de login - em produção, validar com backend
+            currentUser = {
+                username: username,
+                role: 'moderator',
+                loginMethod: 'manual'
+            };
+            localStorage.setItem('currentUser', JSON.stringify(currentUser));
+            loginModal.classList.add('hidden');
+            updateUserInfo();
+            showNotification('Login manual realizado!', 'success');
+        } else {
+            showNotification('Preencha todos os campos', 'warning');
+        }
+    });
+    
+    // Logout
+    logoutBtn.addEventListener('click', () => {
+        currentUser = null;
+        localStorage.removeItem('currentUser');
+        document.getElementById('loginModal').classList.remove('hidden');
+        document.getElementById('logoutBtn').classList.add('hidden');
+        document.getElementById('currentUser').textContent = 'Não logado';
+        showNotification('Logout realizado', 'info');
+    });
+}
+
+function updateUserInfo() {
+    if (currentUser) {
+        document.getElementById('currentUser').textContent = currentUser.username;
+        document.getElementById('logoutBtn').classList.remove('hidden');
+    }
+}
+
+// Sistema de Navegação
+function initNavigation() {
+    const navItems = document.querySelectorAll('.nav-menu li');
+    const sections = document.querySelectorAll('.content-section');
+    
+    navItems.forEach(item => {
+        item.addEventListener('click', () => {
+            // Remover classe active de todos
+            navItems.forEach(nav => nav.classList.remove('active'));
+            sections.forEach(section => section.classList.remove('active'));
+            
+            // Adicionar classe active ao item clicado
+            item.classList.add('active');
+            
+            // Mostrar seção correspondente
+            const sectionId = item.getAttribute('data-section');
+            document.getElementById(`${sectionId}-section`).classList.add('active');
+            
+            // Carregar dados da seção se necessário
+            switch(sectionId) {
+                case 'ranking-posts':
+                    loadRankingByPosts();
+                    break;
+                case 'ranking-payout':
+                    loadRankingByPayout();
+                    break;
+                case 'moderation':
+                    loadModerationPanel();
+                    break;
+                case 'flagged':
+                    loadFlaggedPosts();
+                    break;
+                case 'stats':
+                    loadStatistics();
+                    break;
+            }
+        });
+    });
+}
+
+// Event Listeners
+function initEventListeners() {
+    // Botões de ferramentas
+    document.getElementById('refreshBtn').addEventListener('click', loadPosts);
+    document.getElementById('cacheStatsBtn').addEventListener('click', showCacheStats);
+    document.getElementById('clearCacheBtn').addEventListener('click', clearCache);
+    
+    // Paginação
+    document.getElementById('prevPage').addEventListener('click', () => {
+        if (currentPage > 1) {
+            currentPage--;
+            updatePostsDisplay();
+        }
+    });
+    
+    document.getElementById('nextPage').addEventListener('click', () => {
+        const totalPages = Math.ceil(filteredPosts.length / postsPerPage);
+        if (currentPage < totalPages) {
+            currentPage++;
+            updatePostsDisplay();
+        }
+    });
+    
+    document.getElementById('postsPerPage').addEventListener('change', (e) => {
+        postsPerPage = parseInt(e.target.value);
+        currentPage = 1;
+        updatePostsDisplay();
+    });
+    
+    // Busca
+    document.getElementById('searchInput').addEventListener('input', debounce(searchPosts, 300));
+    
+    // Filtros rápidos
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+            document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+            this.classList.add('active');
+            applyFilter(this.getAttribute('data-filter'));
+        });
+    });
+    
+    // Moderação
+    document.getElementById('scanSpamBtn').addEventListener('click', scanForSpam);
+    document.getElementById('scanPlagiarismBtn').addEventListener('click', scanForPlagiarism);
+    document.getElementById('selectAll').addEventListener('change', selectAllPosts);
+    
+    // Busca avançada
+    document.getElementById('performAdvancedSearch').addEventListener('click', performAdvancedSearch);
+}
+
+// Carregar dados iniciais
+async function loadInitialData() {
+    await loadPosts();
+    loadRankingByPosts();
+    loadRankingByPayout();
+    updateFlaggedCount();
+}
+
+// Carregar posts
+async function loadPosts() {
+    const loadingElement = document.getElementById('loadingPosts');
+    loadingElement.classList.remove('hidden');
+    
+    try {
+        const response = await fetch(`${API_BASE_URL}/api/posts?limit=1000`);
+        const data = await response.json();
+        
+        if (data.items) {
+            allPosts = data.items;
+            filteredPosts = [...allPosts];
+            updatePostsDisplay();
+            updateSystemStatus();
+            
+            // Atualizar contagem no cache
+            document.getElementById('cacheCount').textContent = data.cacheInfo?.postsCount || allPosts.length;
+            document.getElementById('lastUpdate').textContent = formatDate(data.cacheInfo?.lastUpdate);
+        }
+    } catch (error) {
+        console.error('Erro ao carregar posts:', error);
+        showNotification('Erro ao carregar posts', 'error');
+    } finally {
+        loadingElement.classList.add('hidden');
+    }
+}
+
+// Atualizar exibição de posts
+function updatePostsDisplay() {
+    const container = document.getElementById('postsContainer');
+    const pageInfo = document.getElementById('pageInfo');
+    
+    if (filteredPosts.length === 0) {
+        container.innerHTML = '<div class="no-posts">Nenhum post encontrado</div>';
+        pageInfo.textContent = 'Página 1 de 1';
+        return;
+    }
+    
+    const startIndex = (currentPage - 1) * postsPerPage;
+    const endIndex = startIndex + postsPerPage;
+    const pagePosts = filteredPosts.slice(startIndex, endIndex);
+    
+    const totalPages = Math.ceil(filteredPosts.length / postsPerPage);
+    pageInfo.textContent = `Página ${currentPage} de ${totalPages}`;
+    
+    container.innerHTML = '';
+    pagePosts.forEach(post => {
+        const postElement = createPostCard(post);
+        container.appendChild(postElement);
+    });
+    
+    // Atualizar estado dos botões de paginação
+    document.getElementById('prevPage').disabled = currentPage === 1;
+    document.getElementById('nextPage').disabled = currentPage === totalPages;
+}
+
+// Criar card de post
+function createPostCard(post) {
+    const div = document.createElement('div');
+    div.className = 'post-card';
+    div.dataset.id = post.id;
+    
+    // Verificar se está sinalizado
+    const isFlagged = flaggedPosts[post.id];
+    const flagClass = isFlagged ? 'flagged' : '';
+    
+    // Calcular risco (simulação)
+    const riskLevel = calculateRiskLevel(post);
+    
+    //console.log(post?.tags);
+
+    div.innerHTML = `
+        <div class="post-card-header">
+            <span class="post-author">${post.author}</span>
+            <span class="post-payout">$${parseFloat(post.pending_payout_value || 0).toFixed(2)}</span>
+        </div>
+        <div class="post-card-body">
+            <h3 class="post-title">${post.title || 'Sem título'}</h3>
+            <p class="post-excerpt">${post.body ? post.body.substring(0, 150) + '...' : 'Sem conteúdo'}</p>
+<div class="post-tags">
+${(() => {
+    if (!post.tags) return "";
+
+    let tags = Array.isArray(post.tags)
+        ? post.tags
+        : post.tags.split(",");
+
+    return tags.slice(0, 3)
+        .map(tag => `<span class="post-tag">${tag.trim()}</span>`)
+        .join("");
+})()}
+</div>
+
+            <div class="risk-badge risk-${riskLevel}">${riskLevel.toUpperCase()}</div>
+        </div>
+        <div class="post-card-footer">
+            <span class="post-date">${formatDate(post.created)}</span>
+            <div class="post-actions">
+                <button class="btn-icon view-post" title="Ver detalhes">
+                    <i class="fas fa-eye"></i>
+                </button>
+                <button class="btn-icon flag-post ${flagClass}" title="${isFlagged ? 'Remover flag' : 'Sinalizar'}">
+                    <i class="fas fa-flag"></i>
+                </button>
+                <button class="btn-icon moderate-post" title="Moderar">
+                    <i class="fas fa-user-shield"></i>
+                </button>
+            </div>
+        </div>
+    `;
+    
+    // Adicionar event listeners aos botões
+    div.querySelector('.view-post').addEventListener('click', () => showPostDetail(post));
+    div.querySelector('.flag-post').addEventListener('click', () => toggleFlagPost(post.id));
+    div.querySelector('.moderate-post').addEventListener('click', () => openModerationPanel(post));
+    
+    return div;
+}
+
+// Buscar posts
+function searchPosts() {
+    const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+    const filterType = document.getElementById('searchFilter').value;
+    
+    if (!searchTerm) {
+        filteredPosts = [...allPosts];
+    } else {
+        filteredPosts = allPosts.filter(post => {
+            switch(filterType) {
+                case 'author':
+                    return post.author.toLowerCase().includes(searchTerm);
+                case 'title':
+                    return (post.title || '').toLowerCase().includes(searchTerm);
+                case 'content':
+                    return (post.body || '').toLowerCase().includes(searchTerm);
+                case 'tags':
+                    return (post.tags || '').toLowerCase().includes(searchTerm);
+                default:
+                    return (
+                        post.author.toLowerCase().includes(searchTerm) ||
+                        (post.title || '').toLowerCase().includes(searchTerm) ||
+                        (post.body || '').toLowerCase().includes(searchTerm) ||
+                        (post.tags || '').toLowerCase().includes(searchTerm)
+                    );
+            }
+        });
+    }
+    
+    currentPage = 1;
+    updatePostsDisplay();
+}
+
+// Aplicar filtro rápido
+function applyFilter(filterType) {
+    const now = new Date();
+    
+    switch(filterType) {
+        case 'last-hour':
+            const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+            filteredPosts = allPosts.filter(post => 
+                new Date(post.created) > oneHourAgo
+            );
+            break;
+            
+        case 'last-6h':
+            const sixHoursAgo = new Date(now.getTime() - 6 * 60 * 60 * 1000);
+            filteredPosts = allPosts.filter(post => 
+                new Date(post.created) > sixHoursAgo
+            );
+            break;
+            
+        case 'high-payout':
+            filteredPosts = allPosts.filter(post => 
+                parseFloat(post.pending_payout_value || 0) > 100
+            );
+            break;
+            
+        case 'flagged':
+            filteredPosts = allPosts.filter(post => flaggedPosts[post.id]);
+            break;
+            
+        case 'deleted':
+            filteredPosts = allPosts.filter(post => post.deleted === true);
+            break;
+            
+        default:
+            filteredPosts = [...allPosts];
+    }
+    
+    currentPage = 1;
+    updatePostsDisplay();
+}
+
+// Ranking por posts
+function loadRankingByPosts() {
+    const timeFilter = parseInt(document.getElementById('rankingTimeFilter').value);
+    const cutoffDate = new Date(Date.now() - timeFilter * 60 * 60 * 1000);
+    
+    // Agrupar posts por autor
+    const authorStats = {};
+    
+    allPosts.forEach(post => {
+        if (new Date(post.created) > cutoffDate) {
+            if (!authorStats[post.author]) {
+                authorStats[post.author] = {
+                    posts: 0,
+                    totalPayout: 0,
+                    lastPost: post.created
+                };
+            }
+            authorStats[post.author].posts++;
+            authorStats[post.author].totalPayout += parseFloat(post.pending_payout_value || 0);
+        }
+    });
+    
+    // Converter para array e ordenar
+    const ranking = Object.entries(authorStats)
+        .map(([author, stats]) => ({ author, ...stats }))
+        .sort((a, b) => b.posts - a.posts)
+        .slice(0, 50);
+    
+    displayRanking(ranking, 'posts', 'rankingPostsContainer');
+}
+
+// Ranking por payout
+function loadRankingByPayout() {
+    const timeFilter = parseInt(document.getElementById('payoutTimeFilter').value);
+    const cutoffDate = new Date(Date.now() - timeFilter * 60 * 60 * 1000);
+    
+    const authorStats = {};
+    
+    allPosts.forEach(post => {
+        if (new Date(post.created) > cutoffDate) {
+            if (!authorStats[post.author]) {
+                authorStats[post.author] = {
+                    posts: 0,
+                    totalPayout: 0,
+                    lastPost: post.created
+                };
+            }
+            authorStats[post.author].posts++;
+            authorStats[post.author].totalPayout += parseFloat(post.pending_payout_value || 0);
+        }
+    });
+    
+    const ranking = Object.entries(authorStats)
+        .map(([author, stats]) => ({ author, ...stats }))
+        .sort((a, b) => b.totalPayout - a.totalPayout)
+        .slice(0, 50);
+    
+    displayRanking(ranking, 'payout', 'rankingPayoutContainer');
+}
+
+// Exibir ranking
+function displayRanking(ranking, type, containerId) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = '';
+    
+    ranking.forEach((item, index) => {
+        const div = document.createElement('div');
+        div.className = 'ranking-item';
+        
+        div.innerHTML = `
+            <div class="ranking-rank">${index + 1}</div>
+            <div class="ranking-info">
+                <div class="ranking-author">${item.author}</div>
+                <div class="ranking-stats">
+                    <span class="ranking-stat">
+                        Posts: <strong>${item.posts}</strong>
+                    </span>
+                    <span class="ranking-stat">
+                        Payout: <strong>$${item.totalPayout.toFixed(2)}</strong>
+                    </span>
+                    <span class="ranking-stat">
+                        Último: ${formatDate(item.lastPost)}
+                    </span>
+                </div>
+            </div>
+            <div class="ranking-actions">
+                <button class="btn-icon view-author" data-author="${item.author}">
+                    <i class="fas fa-eye"></i>
+                </button>
+                <button class="btn-icon moderate-author" data-author="${item.author}">
+                    <i class="fas fa-user-shield"></i>
+                </button>
+            </div>
+        `;
+        
+        div.querySelector('.view-author').addEventListener('click', () => viewAuthorPosts(item.author));
+        div.querySelector('.moderate-author').addEventListener('click', () => moderateAuthor(item.author));
+        
+        container.appendChild(div);
+    });
+}
+
+// Painel de moderação
+function loadModerationPanel() {
+    const tableBody = document.getElementById('moderationTableBody');
+    tableBody.innerHTML = '';
+    
+    let highRisk = 0, mediumRisk = 0, lowRisk = 0, totalFlagged = 0;
+    
+    // Usar primeiros 100 posts para o painel de moderação
+    const moderationPosts = allPosts.slice(0, 100);
+    
+    moderationPosts.forEach(post => {
+        const riskLevel = calculateRiskLevel(post);
+        const isFlagged = flaggedPosts[post.id];
+        
+        switch(riskLevel) {
+            case 'high': highRisk++; break;
+            case 'medium': mediumRisk++; break;
+            case 'low': lowRisk++; break;
+        }
+        
+        if (isFlagged) totalFlagged++;
+        
+        const row = document.createElement('tr');
+        row.innerHTML = `
+            <td><input type="checkbox" class="post-checkbox" data-id="${post.id}"></td>
+            <td>${post.author}</td>
+            <td>${post.title || 'Sem título'}</td>
+            <td>$${parseFloat(post.pending_payout_value || 0).toFixed(2)}</td>
+            <td><span class="risk-badge risk-${riskLevel}">${riskLevel.toUpperCase()}</span></td>
+            <td>${isFlagged ? '<i class="fas fa-flag text-danger"></i>' : ''}</td>
+            <td>
+                <button class="btn-icon view-post-sm" data-id="${post.id}">
+                    <i class="fas fa-eye"></i>
+                </button>
+                <button class="btn-icon flag-post-sm ${isFlagged ? 'flagged' : ''}" data-id="${post.id}">
+                    <i class="fas fa-flag"></i>
+                </button>
+                <button class="btn-icon delete-post-sm" data-id="${post.id}">
+                    <i class="fas fa-trash"></i>
+                </button>
+            </td>
+        `;
+        
+        row.querySelector('.view-post-sm').addEventListener('click', () => showPostDetail(post));
+        row.querySelector('.flag-post-sm').addEventListener('click', () => toggleFlagPost(post.id, true));
+        row.querySelector('.delete-post-sm').addEventListener('click', () => deletePost(post.id));
+        
+        tableBody.appendChild(row);
+    });
+    
+    // Atualizar estatísticas
+    document.getElementById('highRiskCount').textContent = highRisk;
+    document.getElementById('mediumRiskCount').textContent = mediumRisk;
+    document.getElementById('lowRiskCount').textContent = lowRisk;
+    document.getElementById('totalFlaggedCount').textContent = totalFlagged;
+}
+
+// Sinalizar/remover sinalização de post
+function toggleFlagPost(postId, refresh = false) {
+    if (flaggedPosts[postId]) {
+        delete flaggedPosts[postId];
+        showNotification('Flag removida do post', 'info');
+    } else {
+        flaggedPosts[postId] = {
+            timestamp: new Date().toISOString(),
+            flaggedBy: currentUser?.username || 'system'
+        };
+        showNotification('Post sinalizado para revisão', 'warning');
+    }
+    
+    localStorage.setItem('flaggedPosts', JSON.stringify(flaggedPosts));
+    updateFlaggedCount();
+    
+    if (refresh) {
+        loadModerationPanel();
+        updatePostsDisplay();
+    } else {
+        // Atualizar apenas o botão específico
+        const flagBtn = document.querySelector(`.flag-post[data-id="${postId}"]`);
+        if (flagBtn) {
+            flagBtn.classList.toggle('flagged');
+            flagBtn.title = flaggedPosts[postId] ? 'Remover flag' : 'Sinalizar';
+        }
+    }
+}
+
+// Posts sinalizados
+function loadFlaggedPosts() {
+    const container = document.getElementById('flaggedContainer');
+    container.innerHTML = '';
+    
+    const flaggedPostIds = Object.keys(flaggedPosts);
+    const flaggedPostsList = allPosts.filter(post => flaggedPostIds.includes(post.id.toString()));
+    
+    if (flaggedPostsList.length === 0) {
+        container.innerHTML = '<div class="no-posts">Nenhum post sinalizado</div>';
+        return;
+    }
+    
+    flaggedPostsList.forEach(post => {
+        const flagInfo = flaggedPosts[post.id];
+        const postElement = createPostCard(post);
+        
+        const flagDetails = document.createElement('div');
+        flagDetails.className = 'flag-details';
+        flagDetails.innerHTML = `
+            <p><strong>Sinalizado por:</strong> ${flagInfo.flaggedBy}</p>
+            <p><strong>Data:</strong> ${formatDate(flagInfo.timestamp)}</p>
+            <button class="btn-primary clear-flag-btn" data-id="${post.id}">
+                <i class="fas fa-check"></i> Limpar Flag
+            </button>
+        `;
+        
+        flagDetails.querySelector('.clear-flag-btn').addEventListener('click', () => {
+            toggleFlagPost(post.id);
+            loadFlaggedPosts();
+        });
+        
+        postElement.appendChild(flagDetails);
+        container.appendChild(postElement);
+    });
+}
+
+// Busca avançada
+function performAdvancedSearch() {
+    const author = document.getElementById('searchAuthor').value.toLowerCase();
+    const title = document.getElementById('searchTitle').value.toLowerCase();
+    const tags = document.getElementById('searchTags').value.toLowerCase();
+    const content = document.getElementById('searchContent').value.toLowerCase();
+    const dateFrom = document.getElementById('searchDateFrom').value;
+    const dateTo = document.getElementById('searchDateTo').value;
+    const minPayout = parseFloat(document.getElementById('searchMinPayout').value) || 0;
+    
+    let results = [...allPosts];
+    
+    // Aplicar filtros
+    if (author) {
+        results = results.filter(post => post.author.toLowerCase().includes(author));
+    }
+    
+    if (title) {
+        results = results.filter(post => (post.title || '').toLowerCase().includes(title));
+    }
+    
+    if (tags) {
+        const tagList = tags.split(',').map(t => t.trim());
+        results = results.filter(post => {
+            const postTags = (post.tags || '').toLowerCase();
+            return tagList.some(tag => postTags.includes(tag));
+        });
+    }
+    
+    if (content) {
+        try {
+            // Tentar como regex
+            const regex = new RegExp(content, 'i');
+            results = results.filter(post => regex.test(post.body || ''));
+        } catch {
+            // Usar busca simples se regex for inválido
+            results = results.filter(post => (post.body || '').toLowerCase().includes(content));
+        }
+    }
+    
+    if (dateFrom) {
+        const fromDate = new Date(dateFrom);
+        results = results.filter(post => new Date(post.created) >= fromDate);
+    }
+    
+    if (dateTo) {
+        const toDate = new Date(dateTo);
+        results = results.filter(post => new Date(post.created) <= toDate);
+    }
+    
+    if (minPayout > 0) {
+        results = results.filter(post => parseFloat(post.pending_payout_value || 0) >= minPayout);
+    }
+    
+    displaySearchResults(results);
+}
+
+function displaySearchResults(results) {
+    const container = document.getElementById('advancedSearchResults');
+    container.innerHTML = '';
+    
+    if (results.length === 0) {
+        container.innerHTML = '<div class="no-results">Nenhum resultado encontrado</div>';
+        return;
+    }
+    
+    const summary = document.createElement('div');
+    summary.className = 'search-summary';
+    summary.innerHTML = `<h4>${results.length} resultados encontrados</h4>`;
+    container.appendChild(summary);
+    
+    results.slice(0, 50).forEach(post => {
+        const div = document.createElement('div');
+        div.className = 'search-result-item';
+        div.innerHTML = `
+            <h5>${post.title || 'Sem título'}</h5>
+            <p><strong>Autor:</strong> ${post.author}</p>
+            <p><strong>Payout:</strong> $${parseFloat(post.pending_payout_value || 0).toFixed(2)}</p>
+            <p><strong>Data:</strong> ${formatDate(post.created)}</p>
+            <p class="excerpt">${post.body ? post.body.substring(0, 200) + '...' : ''}</p>
+            <button class="btn-primary view-result-btn" data-id="${post.id}">
+                <i class="fas fa-eye"></i> Ver Detalhes
+            </button>
+        `;
+        
+        div.querySelector('.view-result-btn').addEventListener('click', () => showPostDetail(post));
+        container.appendChild(div);
+    });
+}
+
+// Estatísticas
+function loadStatistics() {
+    updateStatsSummary();
+    
+    // Atualizar gráficos (simplificado - em produção usar Chart.js)
+    document.getElementById('totalPostsCount').textContent = allPosts.length;
+    document.getElementById('avgPayout').textContent = '$' + calculateAveragePayout().toFixed(2);
+    document.getElementById('cacheStatsCount').textContent = allPosts.length;
+}
+
+function updateStatsSummary() {
+    // Calcular estatísticas básicas
+    const authors = new Set(allPosts.map(p => p.author));
+    const totalPayout = allPosts.reduce((sum, post) => 
+        sum + parseFloat(post.pending_payout_value || 0), 0
+    );
+    
+    document.getElementById('avgPostsPerAuthor').textContent = 
+        (allPosts.length / authors.size).toFixed(1);
+    
+    document.getElementById('deletionRate').textContent = 
+        ((allPosts.filter(p => p.deleted).length / allPosts.length) * 100).toFixed(1) + '%';
+    
+    // Estatísticas de risco (simulação)
+    const highRiskPosts = allPosts.filter(p => calculateRiskLevel(p) === 'high').length;
+    document.getElementById('flagRate').textContent = 
+        ((Object.keys(flaggedPosts).length / allPosts.length) * 100).toFixed(1) + '%';
+}
+
+// Funções de utilidade
+function calculateRiskLevel(post) {
+    // Simulação de cálculo de risco
+    let riskScore = 0;
+    
+    // Payout alto
+    if (parseFloat(post.pending_payout_value || 0) > 500) riskScore += 3;
+    else if (parseFloat(post.pending_payout_value || 0) > 100) riskScore += 1;
+    
+    // Conteúdo curto
+    if ((post.body || '').length < 100) riskScore += 2;
+    
+    // Múltiplos posts do mesmo autor
+    const authorPosts = allPosts.filter(p => p.author === post.author);
+    if (authorPosts.length > 5) riskScore += 2;
+    
+    // Tags suspeitas
+    const suspiciousTags = ['make-money', 'earn-fast', 'crypto-scam'];
+if (post.tags) {
+    const tagsString = Array.isArray(post.tags)
+        ? post.tags.join(" ").toLowerCase()
+        : String(post.tags).toLowerCase();
+
+    if (suspiciousTags.some(tag => tagsString.includes(tag))) {
+        riskScore += 3;
+    }
+}
+    
+    // Já sinalizado
+    if (flaggedPosts[post.id]) riskScore += 4;
+    
+    if (riskScore >= 7) return 'high';
+    if (riskScore >= 4) return 'medium';
+    return 'low';
+}
+
+function calculateAveragePayout() {
+    if (allPosts.length === 0) return 0;
+    const total = allPosts.reduce((sum, post) => 
+        sum + parseFloat(post.pending_payout_value || 0), 0
+    );
+    return total / allPosts.length;
+}
+
+function formatDate(dateString) {
+    if (!dateString) return 'N/A';
+    const date = new Date(dateString);
+    return date.toLocaleDateString('pt-BR') + ' ' + date.toLocaleTimeString('pt-BR');
+}
+
+function showNotification(message, type = 'info') {
+    // Criar elemento de notificação
+    const notification = document.createElement('div');
+    notification.className = `notification notification-${type}`;
+    notification.innerHTML = `
+        <i class="fas fa-${type === 'success' ? 'check-circle' : type === 'error' ? 'exclamation-circle' : 'info-circle'}"></i>
+        <span>${message}</span>
+    `;
+    
+    // Estilos da notificação
+    notification.style.cssText = `
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        padding: 15px 20px;
+        background: ${type === 'success' ? '#27ae60' : type === 'error' ? '#e74c3c' : type === 'warning' ? '#f39c12' : '#3498db'};
+        color: white;
+        border-radius: 5px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        z-index: 10000;
+        animation: slideIn 0.3s ease-out;
+    `;
+    
+    document.body.appendChild(notification);
+    
+    // Remover após 5 segundos
+    setTimeout(() => {
+        notification.style.animation = 'slideOut 0.3s ease-out';
+        setTimeout(() => notification.remove(), 300);
+    }, 5000);
+}
+
+function debounce(func, wait) {
+    let timeout;
+    return function executedFunction(...args) {
+        const later = () => {
+            clearTimeout(timeout);
+            func(...args);
+        };
+        clearTimeout(timeout);
+        timeout = setTimeout(later, wait);
+    };
+}
+
+function updateSystemStatus() {
+    // Atualizar contagem de posts sinalizados
+    updateFlaggedCount();
+    
+    // Simular atualização de status
+    document.getElementById('onlineUsers').textContent = 
+        Math.floor(Math.random() * 10) + 1;
+}
+
+function updateFlaggedCount() {
+    const count = Object.keys(flaggedPosts).length;
+    document.getElementById('flaggedCount').textContent = count;
+}
+
+// Funções para moderação avançada
+function scanForSpam() {
+    showNotification('Verificando spam...', 'info');
+    
+    // Simulação de verificação de spam
+    setTimeout(() => {
+        const potentialSpam = allPosts.filter(post => {
+            // Critérios simples para spam
+            const body = (post.body || '').toLowerCase();
+            return (
+                body.includes('make money fast') ||
+                body.includes('get rich quick') ||
+                body.includes('click here') ||
+                (post.body || '').length < 50
+            );
+        });
+        
+        if (potentialSpam.length > 0) {
+            showNotification(`Encontrados ${potentialSpam.length} posts suspeitos de spam`, 'warning');
+            
+            // Sinalizar automaticamente se configurado
+            if (moderationSettings.autoFlagSpam) {
+                potentialSpam.forEach(post => {
+                    if (!flaggedPosts[post.id]) {
+                        flaggedPosts[post.id] = {
+                            timestamp: new Date().toISOString(),
+                            flaggedBy: 'spam-scanner',
+                            reason: 'Potencial spam'
+                        };
+                    }
+                });
+                localStorage.setItem('flaggedPosts', JSON.stringify(flaggedPosts));
+                updateFlaggedCount();
+                loadModerationPanel();
+            }
+        } else {
+            showNotification('Nenhum spam detectado', 'success');
+        }
+    }, 2000);
+}
+
+function scanForPlagiarism() {
+    showNotification('Verificando plágio...', 'info');
+    
+    // Simulação de verificação de plágio
+    setTimeout(() => {
+        showNotification('Verificação de plágio concluída', 'success');
+    }, 3000);
+}
+
+function selectAllPosts() {
+    const selectAll = document.getElementById('selectAll');
+    const checkboxes = document.querySelectorAll('.post-checkbox');
+    checkboxes.forEach(cb => cb.checked = selectAll.checked);
+}
+
+// Funções para interagir com a API
+async function showCacheStats() {
+    try {
+        const response = await fetch(`${API_BASE_URL}/api/cache/active/stats`);
+        const stats = await response.json();
+        
+        alert(`
+Estatísticas do Cache:
+- Posts em cache: ${stats.activeCache.totalPosts}
+- Última atualização: ${stats.activeCache.lastUpdate}
+- Data do último post: ${stats.activeCache.lastPostDate}
+- Uso de memória: ${stats.activeCache.memoryUsage}
+- Status Redis: ${stats.redis.connected ? 'Conectado' : 'Desconectado'}
+        `);
+    } catch (error) {
+        showNotification('Erro ao buscar estatísticas do cache', 'error');
+    }
+}
+
+async function clearCache() {
+    if (confirm('Tem certeza que deseja limpar o cache? Isso irá recarregar todos os posts.')) {
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/cache/active/clear`, {
+                method: 'DELETE'
+            });
+            const result = await response.json();
+            
+            if (result.success) {
+                showNotification('Cache limpo com sucesso', 'success');
+                setTimeout(loadPosts, 1000); // Recarregar posts após limpeza
+            }
+        } catch (error) {
+            showNotification('Erro ao limpar cache', 'error');
+        }
+    }
+}
+
+// Mostrar detalhes do post
+function showPostDetail(post) {
+    const modal = document.getElementById('postDetailModal');
+    const title = document.getElementById('postDetailTitle');
+    const body = document.getElementById('postDetailBody');
+    
+    title.textContent = post.title || 'Detalhes do Post';
+    
+    body.innerHTML = `
+        <div class="post-detail-header">
+            <div class="detail-item">
+                <strong>Autor:</strong> ${post.author}
+            </div>
+            <div class="detail-item">
+                <strong>Payout Pendente:</strong> $${parseFloat(post.pending_payout_value || 0).toFixed(2)}
+            </div>
+            <div class="detail-item">
+                <strong>Data:</strong> ${formatDate(post.created)}
+            </div>
+            <div class="detail-item">
+                <strong>Categoria:</strong> ${post.category || 'N/A'}
+            </div>
+        </div>
+        
+        <div class="post-detail-tags">
+            <strong>Tags:</strong> ${post.tags || 'Nenhuma'}
+        </div>
+        
+        <div class="post-detail-content">
+            <h4>Conteúdo:</h4>
+            <div class="content-box">${post.body || 'Sem conteúdo'}</div>
+        </div>
+        
+        <div class="post-detail-stats">
+            <div class="stat-item">
+                <strong>Total Payout:</strong> $${parseFloat(post.total_payout_value || 0).toFixed(2)}
+            </div>
+            <div class="stat-item">
+                <strong>Curator Payout:</strong> $${parseFloat(post.curator_payout_value || 0).toFixed(2)}
+            </div>
+            <div class="stat-item">
+                <strong>Beneficiary Payout:</strong> $${parseFloat(post.beneficiary_payout_value || 0).toFixed(2)}
+            </div>
+            <div class="stat-item">
+                <strong>Author Rewards:</strong> ${post.author_rewards || '0'} HIVE
+            </div>
+        </div>
+        
+        <div class="post-detail-actions">
+            <button class="btn-primary" onclick="toggleFlagPost('${post.id}'); $('#postDetailModal').classList.add('hidden')">
+                ${flaggedPosts[post.id] ? 'Remover Flag' : 'Sinalizar Post'}
+            </button>
+            <button class="btn-action" onclick="viewAuthorPosts('${post.author}')">
+                Ver Todos os Posts do Autor
+            </button>
+            <button class="btn-danger" onclick="deletePost('${post.id}')">
+                Marcar como Deletado
+            </button>
+        </div>
+        
+        <div class="post-detail-metadata">
+            <h4>Metadados JSON:</h4>
+            <pre>${JSON.stringify(post.json_metadata ? JSON.parse(post.json_metadata) : {}, null, 2)}</pre>
+        </div>
+    `;
+    
+    modal.classList.remove('hidden');
+    
+    // Adicionar listener para fechar modal
+    modal.querySelector('.close-modal').onclick = () => modal.classList.add('hidden');
+    modal.onclick = (e) => {
+        if (e.target === modal) modal.classList.add('hidden');
+    };
+}
+
+// Funções adicionais (simuladas)
+function viewAuthorPosts(author) {
+    document.getElementById('searchAuthor').value = author;
+    document.getElementById('performAdvancedSearch').click();
+    document.querySelector('[data-section="search"]').click();
+}
+
+function moderateAuthor(author) {
+    alert(`Abrindo painel de moderação para o autor: ${author}`);
+    // Em implementação real, abriria um painel específico para o autor
+}
+
+function openModerationPanel(post) {
+    showPostDetail(post);
+}
+
+function deletePost(postId) {
+    if (confirm('Tem certeza que deseja marcar este post como deletado?')) {
+        // Em implementação real, enviaria para a API
+        showNotification('Post marcado como deletado', 'success');
+    }
+}
+
+// Adicionar CSS para notificações
+const notificationStyles = document.createElement('style');
+notificationStyles.textContent = `
+    @keyframes slideIn {
+        from { transform: translateX(100%); opacity: 0; }
+        to { transform: translateX(0); opacity: 1; }
+    }
+    
+    @keyframes slideOut {
+        from { transform: translateX(0); opacity: 1; }
+        to { transform: translateX(100%); opacity: 0; }
+    }
+    
+    .no-posts, .no-results {
+        text-align: center;
+        padding: 3rem;
+        color: #666;
+        font-size: 1.2rem;
+        grid-column: 1 / -1;
+    }
+    
+    .post-detail-header {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+        padding: 1rem;
+        background: #f8f9fa;
+        border-radius: 8px;
+    }
+    
+    .post-detail-content .content-box {
+        max-height: 300px;
+        overflow-y: auto;
+        padding: 1rem;
+        background: #f8f9fa;
+        border-radius: 5px;
+        margin: 1rem 0;
+        white-space: pre-wrap;
+    }
+    
+    .post-detail-actions {
+        display: flex;
+        gap: 1rem;
+        margin: 2rem 0;
+    }
+    
+    .post-detail-metadata pre {
+        max-height: 200px;
+        overflow-y: auto;
+        background: #2c3e50;
+        color: white;
+        padding: 1rem;
+        border-radius: 5px;
+        font-size: 0.9rem;
+    }
+`;
+document.head.appendChild(notificationStyles);
